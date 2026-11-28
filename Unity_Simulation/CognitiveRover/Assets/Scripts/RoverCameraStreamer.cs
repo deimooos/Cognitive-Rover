@@ -4,10 +4,8 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 
-/// <summary>
-/// Captures the rover camera into a RenderTexture at a fixed interval, encodes it as JPG/Base64
-/// and POSTs it, together with telemetry and collision reports, to the FastAPI bridge.
-/// </summary>
+// Grabs a frame from the rover camera every few seconds and posts it, with telemetry
+// and pending collisions, to the FastAPI bridge.
 public class RoverCameraStreamer : MonoBehaviour
 {
     [Header("References")]
@@ -16,19 +14,15 @@ public class RoverCameraStreamer : MonoBehaviour
 
     [Header("Server")]
     public string serverUrl = "http://127.0.0.1:8000/analyze";
-    [Tooltip("HTTP request timeout (seconds).")]
     public float requestTimeout = 30f;
 
     [Header("Capture")]
-    [Tooltip("Seconds between two captures.")]
     public float captureInterval = 3f;
     public int width = 640;
     public int height = 480;
     [Range(10, 100)] public int jpgQuality = 75;
-    [Tooltip("True: camera stays disabled and Render() is called only at capture time (cheaper).")]
-    public bool manualRender = true;
+    public bool manualRender = true;     // camera stays off; Render() is called only when capturing
 
-    /// <summary>Raised with the raw response body of every successful request.</summary>
     public event Action<string> OnResponseReceived;
 
     private RenderTexture renderTexture;
@@ -67,14 +61,14 @@ public class RoverCameraStreamer : MonoBehaviour
         {
             yield return wait;
 
+            // Skip this frame if the server has not answered the previous one yet.
             if (requestInFlight)
             {
                 Debug.Log("[Streamer] Previous request still in flight, frame skipped.");
                 continue;
             }
 
-            string base64 = CaptureBase64();
-            StartCoroutine(PostFrame(base64));
+            StartCoroutine(PostFrame(CaptureBase64()));
         }
     }
 
@@ -88,8 +82,7 @@ public class RoverCameraStreamer : MonoBehaviour
         readbackTexture.Apply(false);
         RenderTexture.active = previous;
 
-        byte[] jpg = readbackTexture.EncodeToJPG(jpgQuality);
-        return Convert.ToBase64String(jpg);
+        return Convert.ToBase64String(readbackTexture.EncodeToJPG(jpgQuality));
     }
 
     private IEnumerator PostFrame(string base64)
@@ -123,9 +116,8 @@ public class RoverCameraStreamer : MonoBehaviour
 
             if (request.result == UnityWebRequest.Result.Success)
             {
-                string response = request.downloadHandler.text;
-                Debug.Log($"[Streamer] Response: {response}");
-                OnResponseReceived?.Invoke(response);
+                Debug.Log($"[Streamer] Response: {request.downloadHandler.text}");
+                OnResponseReceived?.Invoke(request.downloadHandler.text);
             }
             else
             {
@@ -143,10 +135,7 @@ public class RoverCameraStreamer : MonoBehaviour
     }
 }
 
-/// <summary>
-/// Request body sent to POST /analyze. Field names are snake_case on purpose:
-/// they are serialized with JsonUtility and must match the Pydantic models in main.py.
-/// </summary>
+// Request body for POST /analyze. Field names must match the Pydantic model in main.py.
 [Serializable]
 public class AnalyzePayload
 {

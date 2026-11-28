@@ -5,37 +5,25 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 #endif
 
-/// <summary>
-/// Controlled-physics rover movement driven by Rigidbody.MovePosition / MoveRotation.
-/// Detects obstacle collisions via OnCollisionEnter and buffers them as reports.
-/// Supports manual (keyboard) and external (VLM decision layer) control modes.
-/// </summary>
+// Moves the rover with Rigidbody.MovePosition/MoveRotation and reports obstacle collisions.
 [RequireComponent(typeof(Rigidbody))]
 public class RoverController : MonoBehaviour
 {
     [Header("Movement")]
-    [Tooltip("Maximum forward/backward speed (m/s).")]
-    public float maxSpeed = 4f;
-    [Tooltip("Acceleration and deceleration rate (m/s^2).")]
-    public float acceleration = 6f;
-    [Tooltip("Turn rate (degrees/second).")]
-    public float turnSpeed = 90f;
+    public float maxSpeed = 4f;          // m/s
+    public float acceleration = 6f;      // m/s^2
+    public float turnSpeed = 90f;        // degrees per second
 
-    [Header("Control Mode")]
-    [Tooltip("True: keyboard control. False: commands come from SetCommand() (VLM).")]
-    public bool manualControl = true;
+    [Header("Control")]
+    public bool manualControl = true;    // false: commands come from SetCommand()
 
     [Header("Collision")]
-    [Tooltip("Minimum time between two collision reports (seconds).")]
     public float collisionCooldown = 0.5f;
-    [Tooltip("Contacts whose normal Y exceeds this value are treated as ground and ignored.")]
-    [Range(0f, 1f)] public float groundNormalThreshold = 0.7f;
+    [Range(0f, 1f)] public float groundNormalThreshold = 0.7f; // contact normal.y above this = ground
 
-    // Telemetry (read by RoverCameraStreamer)
     public float CurrentSpeed { get; private set; }
     public float HeadingDeg => transform.eulerAngles.y;
 
-    /// <summary>Raised every time a non-ground collision is registered.</summary>
     public event Action<CollisionReport> OnObstacleHit;
 
     private Rigidbody rb;
@@ -63,28 +51,24 @@ public class RoverController : MonoBehaviour
     {
         float dt = Time.fixedDeltaTime;
 
-        // Smooth acceleration / deceleration
         float targetSpeed = Mathf.Clamp(moveInput, -1f, 1f) * maxSpeed;
         CurrentSpeed = Mathf.MoveTowards(CurrentSpeed, targetSpeed, acceleration * dt);
 
-        // Rotation
         float yaw = Mathf.Clamp(turnInput, -1f, 1f) * turnSpeed * dt;
         Quaternion newRotation = rb.rotation * Quaternion.Euler(0f, yaw, 0f);
         rb.MoveRotation(newRotation);
 
-        // Translation along the new heading
-        Vector3 forward = newRotation * Vector3.forward;
-        rb.MovePosition(rb.position + forward * (CurrentSpeed * dt));
+        rb.MovePosition(rb.position + newRotation * Vector3.forward * (CurrentSpeed * dt));
     }
 
-    /// <summary>External control entry point (VLM decision layer). Both values in [-1, 1].</summary>
+    // Both values are expected in [-1, 1].
     public void SetCommand(float move, float turn)
     {
         moveInput = move;
         turnInput = turn;
     }
 
-    /// <summary>Returns the collision reports buffered since the last call and clears the buffer.</summary>
+    // Returns the collisions buffered since the last call and clears the buffer.
     public CollisionReport[] ConsumeCollisionReports()
     {
         CollisionReport[] reports = pendingCollisions.ToArray();
@@ -94,12 +78,10 @@ public class RoverController : MonoBehaviour
 
     private void OnCollisionEnter(Collision collision)
     {
-        // Ignore ground contacts
         if (collision.contactCount > 0 &&
             collision.GetContact(0).normal.y > groundNormalThreshold)
             return;
 
-        // Throttle repeated reports
         if (Time.time - lastHitTime < collisionCooldown)
             return;
         lastHitTime = Time.time;
@@ -111,13 +93,14 @@ public class RoverController : MonoBehaviour
         var report = new CollisionReport
         {
             obstacle_name = collision.gameObject.name,
-            impact_speed = Mathf.Abs(CurrentSpeed), // MovePosition bodies have no physics velocity, so use the commanded speed
+            // MovePosition does not produce a physics velocity, so relativeVelocity stays near 0.
+            impact_speed = Mathf.Abs(CurrentSpeed),
             time = Time.time,
             contact_point = new[] { point.x, point.y, point.z }
         };
 
         pendingCollisions.Add(report);
-        CurrentSpeed = 0f; // stop pushing against the obstacle
+        CurrentSpeed = 0f;
 
         Debug.LogWarning($"[Rover] Collision: {report.obstacle_name} | impact: {report.impact_speed:F2} m/s");
         OnObstacleHit?.Invoke(report);
@@ -143,10 +126,7 @@ public class RoverController : MonoBehaviour
     }
 }
 
-/// <summary>
-/// Describes a single obstacle collision. Field names are snake_case on purpose:
-/// they are serialized with JsonUtility and must match the backend schema (main.py).
-/// </summary>
+// Field names are snake_case so JsonUtility output matches the Pydantic models in main.py.
 [Serializable]
 public class CollisionReport
 {
