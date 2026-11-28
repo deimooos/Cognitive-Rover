@@ -1,10 +1,7 @@
-"""Cognitive Rover - FastAPI bridge (Sprint 1).
+"""FastAPI bridge between the Unity simulation and the VLM (Sprint 1: stub response only).
 
-Receives camera frames and telemetry from Unity, saves the frames for debugging
-and returns a stub decision. The Gemini VLM call will replace the stub in Sprint 2.
-
-Run from the Python_Backend folder:
-    uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+Run from this folder:
+    python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 """
 import base64
 import binascii
@@ -13,13 +10,16 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("rover-bridge")
 
 FRAMES_DIR = Path(__file__).resolve().parent / "frames"
 FRAMES_DIR.mkdir(exist_ok=True)
+
+SAVE_FRAMES = True       # set to False to stop writing frames to disk
+MAX_SAVED_FRAMES = 300   # oldest frames are deleted beyond this limit
 
 app = FastAPI(title="Cognitive Rover Bridge", version="0.1.0")
 
@@ -28,7 +28,7 @@ class Collision(BaseModel):
     obstacle_name: str
     impact_speed: float
     time: float
-    contact_point: list[float] = Field(default_factory=list)
+    contact_point: list[float] = []
 
 
 class AnalyzePayload(BaseModel):
@@ -40,7 +40,7 @@ class AnalyzePayload(BaseModel):
     position: list[float]
     heading_deg: float
     speed: float
-    collisions: list[Collision] = Field(default_factory=list)
+    collisions: list[Collision] = []
 
 
 class AnalyzeResponse(BaseModel):
@@ -48,6 +48,12 @@ class AnalyzeResponse(BaseModel):
     decision: str
     reasoning: str
     saved_frame: str
+
+
+def prune_frames() -> None:
+    frames = sorted(FRAMES_DIR.glob("frame_*.jpg"))
+    for old_frame in frames[:-MAX_SAVED_FRAMES]:
+        old_frame.unlink(missing_ok=True)
 
 
 @app.get("/health")
@@ -62,8 +68,11 @@ def analyze(payload: AnalyzePayload) -> AnalyzeResponse:
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=400, detail="image_base64 is not valid Base64.")
 
-    file_name = f"frame_{int(time.time() * 1000)}.jpg"
-    (FRAMES_DIR / file_name).write_bytes(image_bytes)
+    file_name = ""
+    if SAVE_FRAMES:
+        file_name = f"frame_{int(time.time() * 1000)}.jpg"
+        (FRAMES_DIR / file_name).write_bytes(image_bytes)
+        prune_frames()
 
     logger.info(
         "t=%.1fs | %.1f KB | pos=%s | heading=%.0f | speed=%.2f | collisions=%s",
@@ -75,7 +84,7 @@ def analyze(payload: AnalyzePayload) -> AnalyzeResponse:
         [c.obstacle_name for c in payload.collisions],
     )
 
-    # Sprint 2: replace this stub with the Gemini VLM call.
+    # Sprint 2: the Gemini call replaces this stub.
     return AnalyzeResponse(
         status="ok",
         decision="STOP",
